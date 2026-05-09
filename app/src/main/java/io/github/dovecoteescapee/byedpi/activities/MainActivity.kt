@@ -3,6 +3,8 @@ package io.github.dovecoteescapee.byedpi.activities
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import io.github.dovecoteescapee.byedpi.BuildConfig
 import io.github.dovecoteescapee.byedpi.R
 import io.github.dovecoteescapee.byedpi.data.*
 import io.github.dovecoteescapee.byedpi.fragments.MainSettingsFragment
@@ -146,6 +149,13 @@ class MainActivity : AppCompatActivity() {
                 AppStatus.Running -> stop()
             }
         }
+        binding.proxyAddress.setOnClickListener {
+            copyProxyAddress()
+        }
+        binding.coreVersion.text = getString(
+            R.string.byedpi_core_version_value,
+            BuildConfig.BYEDPI_CORE_VERSION
+        )
 
         val theme = getPreferences()
             .getString("app_theme", null)
@@ -226,6 +236,17 @@ class MainActivity : AppCompatActivity() {
         ServiceManager.stop(this)
     }
 
+    private fun copyProxyAddress() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(
+                getString(R.string.proxy_endpoint),
+                binding.proxyAddress.text
+            )
+        )
+        Toast.makeText(this, R.string.proxy_address_copied, Toast.LENGTH_SHORT).show()
+    }
+
     private fun updateStatus() {
         val (status, mode) = appStatus
 
@@ -235,6 +256,14 @@ class MainActivity : AppCompatActivity() {
         val proxyIp = preferences.getStringNotNull("byedpi_proxy_ip", "127.0.0.1")
         val proxyPort = preferences.getStringNotNull("byedpi_proxy_port", "1080")
         binding.proxyAddress.text = getString(R.string.proxy_address, proxyIp, proxyPort)
+        val displayMode = if (status == AppStatus.Running) mode else preferences.mode()
+        binding.modeText.text = getString(
+            R.string.mode_value,
+            when (displayMode) {
+                Mode.VPN -> getString(R.string.mode_vpn)
+                Mode.Proxy -> getString(R.string.mode_proxy)
+            }
+        )
 
         when (status) {
             AppStatus.Halted -> {

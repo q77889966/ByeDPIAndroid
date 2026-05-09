@@ -67,6 +67,8 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         }
 
         findPreferenceNotNull<Preference>("version").summary = BuildConfig.VERSION_NAME
+        findPreferenceNotNull<Preference>("byedpi_core_version").summary =
+            BuildConfig.BYEDPI_CORE_VERSION
 
         updatePreferences()
     }

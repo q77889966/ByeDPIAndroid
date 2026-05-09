@@ -1,5 +1,7 @@
 #include <string.h>
 #include <netdb.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include <jni.h>
 #include <android/log.h>
@@ -53,7 +55,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocketWithComman
         return -1;
     }
 
-    int fd = listen_socket((struct sockaddr_ina *)&params.laddr);
+    int fd = listen_socket(&params.laddr);
     if (fd < 0) {
         uniperror("listen_socket");
         return -1;
@@ -95,7 +97,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
         jint udp_fake_count,
         jboolean drop_sack,
         jint fake_offset) {
-    struct sockaddr_ina s;
+    union sockaddr_u s = {0};
 
     const char *address = (*env)->GetStringUTFChars(env, ip, 0);
     int res = get_addr(address, &s);
@@ -126,13 +128,9 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
     }
 
     if (hosts_mode == HOSTS_WHITELIST) {
-        struct desync_params *dp = add(
-                (void *) &params.dp,
-                &params.dp_count,
-                sizeof(struct desync_params)
-        );
+        struct desync_params *dp = add_desync_group(0);
         if (!dp) {
-            uniperror("add");
+            uniperror("add_desync_group");
             reset_params();
             return -1;
         }
@@ -143,18 +141,14 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
         dp->hosts = parse_hosts(dp->file_ptr, dp->file_size);
         if (!dp->hosts) {
             perror("parse_hosts");
-            clear_params();
+            reset_params();
             return -1;
         }
     }
 
-    struct desync_params *dp = add(
-            (void *) &params.dp,
-            &params.dp_count,
-            sizeof(struct desync_params)
-    );
+    struct desync_params *dp = add_desync_group(params.dp);
     if (!dp) {
-        uniperror("add");
+        uniperror("add_desync_group");
         reset_params();
         return -1;
     }
@@ -166,7 +160,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
         dp->hosts = parse_hosts(dp->file_ptr, dp->file_size);
         if (!dp->hosts) {
             perror("parse_hosts");
-            clear_params();
+            reset_params();
             return -1;
         }
     }
@@ -175,6 +169,7 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
     dp->udp_fake_count = udp_fake_count;
     dp->drop_sack = drop_sack;
     dp->proto =
+            (desync_http || desync_https ? IS_TCP : 0) |
             IS_HTTP * desync_http |
             IS_HTTPS * desync_https |
             IS_UDP * desync_udp;
@@ -220,16 +215,31 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
     }
 
     if (mode == DESYNC_FAKE) {
-        dp->fake_offset = fake_offset;
+        if (fake_offset) {
+            dp->fake_offset.pos = fake_offset;
+            dp->fake_offset.m = 1;
+        }
 
         const char *sni = (*env)->GetStringUTFChars(env, fake_sni, 0);
         LOG(LOG_S, "fake_sni: %s", sni);
-        res = change_tls_sni(sni, fake_tls.data, fake_tls.size);
+        const char *sni_copy = copy_param_string(sni);
         (*env)->ReleaseStringUTFChars(env, fake_sni, sni);
-        if (res) {
-            fprintf(stderr, "error chsni\n");
+
+        if (!sni_copy) {
+            reset_params();
             return -1;
         }
+
+        const char **fake_sni_entry = add(
+                (void *) &dp->fake_sni_list,
+                &dp->fake_sni_count,
+                sizeof(sni_copy)
+        );
+        if (!fake_sni_entry) {
+            reset_params();
+            return -1;
+        }
+        *fake_sni_entry = sni_copy;
     }
 
     if (mode == DESYNC_OOB) {
@@ -237,26 +247,26 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniCreateSocket(
         dp->oob_char[1] = 1;
     }
 
-    if (dp->proto) {
-        dp = add((void *)&params.dp,
-                 &params.dp_count, sizeof(struct desync_params));
+    if (dp->hosts || dp->proto || dp->pf[0] || dp->ipset) {
+        dp = add_desync_group(dp);
         if (!dp) {
-            uniperror("add");
-            clear_params();
+            uniperror("add_desync_group");
+            reset_params();
             return -1;
         }
     }
 
-    params.mempool = mem_pool(0);
+    params.mempool = mem_pool(MF_EXTRA, CMP_BYTES);
     if (!params.mempool) {
         uniperror("mem_pool");
-        clear_params();
+        reset_params();
         return -1;
     }
 
     int fd = listen_socket(&s);
     if (fd < 0) {
         uniperror("listen_socket");
+        reset_params();
         return -1;
     }
     LOG(LOG_S, "listen_socket, fd: %d", fd);
@@ -270,9 +280,8 @@ Java_io_github_dovecoteescapee_byedpi_core_ByeDpiProxy_jniStartProxy(
         __attribute__((unused)) jobject thiz,
         jint fd) {
     LOG(LOG_S, "start_proxy, fd: %d", fd);
-    NOT_EXIT = 1;
-    if (event_loop(fd) < 0) {
-        uniperror("event_loop");
+    if (start_event_loop(fd) < 0) {
+        uniperror("start_event_loop");
         return get_e();
     }
     return 0;
