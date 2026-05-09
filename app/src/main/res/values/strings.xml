@@ -1,5 +1,5 @@
 <resources>
-    <string name="byedpi_docs">https://github.com/hufrea/byedpi/blob/v0.13/README.md</string>
+    <string name="byedpi_docs">https://github.com/hufrea/byedpi/blob/v0.17.3/README.md</string>
     <string name="app_name">ByeDPI</string>
     <string name="vpn_connect">Connect</string>
     <string name="vpn_disconnect">Disconnect</string>
@@ -17,6 +17,13 @@
     <string name="reset_settings">Reset</string>
     <string name="logs_failed">Failed to collect logs</string>
     <string name="proxy_address">%1$s:%2$s</string>
+    <string name="connection_status">Connection status</string>
+    <string name="mode_value">Mode: %1$s</string>
+    <string name="mode_vpn">VPN</string>
+    <string name="mode_proxy">Proxy</string>
+    <string name="proxy_endpoint">Proxy endpoint</string>
+    <string name="proxy_address_copied">Proxy endpoint copied</string>
+    <string name="byedpi_core_version_value">ByeDPI core %1$s</string>
     <string name="theme_settings">Theme</string>
     <string name="mode_setting">Mode</string>
     <string name="dbs_ip_setting">DNS</string>
@@ -37,8 +44,10 @@
     <string name="byedpi_tlsrec_position_setting">TLS record split position</string>
     <string name="byedpi_tlsrec_at_sni_setting">Split TLS record at SNI</string>
     <string name="version">Version</string>
+    <string name="byedpi_core_version">ByeDPI core</string>
     <string name="source_code_link">Source code</string>
     <string name="byedpi_readme_link">What does all of this mean?</string>
+    <string name="byedpi_readme_summary">Open ByeDPI v0.17.3 documentation</string>
     <string name="failed_to_start">Failed to start %1$s</string>
     <string name="vpn_channel_name">VPN</string>
     <string name="proxy_channel_name">Proxy</string>
@@ -49,8 +58,11 @@
     <string name="byedpi_category">ByeDPI</string>
     <string name="about_category">About</string>
     <string name="command_line_editor">Command line editor</string>
-    <string name="ui_editor">UI editor</string>
+    <string name="ui_editor">Guided editor</string>
     <string name="use_command_line_settings">Use command line settings</string>
+    <string name="use_command_line_settings_summary">Switch from guided controls to raw ByeDPI arguments</string>
+    <string name="ui_editor_summary">Common options with validation and field visibility</string>
+    <string name="command_line_editor_summary">Advanced raw arguments for every ByeDPI option</string>
     <string name="desync_http">Desync HTTP</string>
     <string name="desync_https">Desync HTTPS</string>
     <string name="desync_udp">Desync UDP</string>
@@ -72,4 +84,7 @@
     <string name="desync_https_category">HTTPS</string>
     <string name="byedpi_protocols_category">Protocols</string>
     <string name="byedpi_protocols_hint">Uncheck all to desync all traffic</string>
+    <string name="byedpi_no_domain_summary">Skip domain resolving and pass addresses directly</string>
+    <string name="byedpi_tcp_fast_open_summary">Use TCP Fast Open when the device and network allow it</string>
+    <string name="byedpi_drop_sack_summary">Drop SACK packets for this desync group</string>
 </resources>

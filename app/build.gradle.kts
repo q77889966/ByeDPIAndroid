@@ -11,8 +11,9 @@ android {
         applicationId = "io.github.dovecoteescapee.byedpi"
         minSdk = 21
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.2.0"
+        versionCode = 11
+        versionName = "1.2.1-byedpi0.17.3"
+        buildConfigField("String", "BYEDPI_CORE_VERSION", "\"v0.17.3\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -1,6 +1,10 @@
 #include <getopt.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "byedpi/params.h"
 #include "error.h"
@@ -10,23 +14,90 @@
 
 struct params default_params;
 
-void reset_params(void) {
+static char **owned_strings;
+static int owned_strings_count;
+
+static void free_owned_strings(void)
+{
+    for (int i = 0; i < owned_strings_count; i++) {
+        free(owned_strings[i]);
+    }
+    free(owned_strings);
+    owned_strings = 0;
+    owned_strings_count = 0;
+}
+
+const char *copy_param_string(const char *str)
+{
+    size_t len = strlen(str) + 1;
+    char *copy = malloc(len);
+    if (!copy) {
+        uniperror("malloc");
+        return 0;
+    }
+    memcpy(copy, str, len);
+
+    char **slot = add((void *)&owned_strings,
+                      &owned_strings_count,
+                      sizeof(*owned_strings));
+    if (!slot) {
+        free(copy);
+        return 0;
+    }
+
+    *slot = copy;
+    return copy;
+}
+
+void reset_params(void)
+{
+    free_owned_strings();
     clear_params();
     params = default_params;
 }
 
-extern const struct option options[38];
+struct desync_params *add_desync_group(struct desync_params *prev)
+{
+    struct desync_params *dp = calloc(1, sizeof(*dp));
+    if (!dp) {
+        uniperror("calloc");
+        return 0;
+    }
+
+    if (prev) {
+        dp->prev = prev;
+        prev->next = dp;
+    } else {
+        params.dp = dp;
+    }
+
+    dp->id = params.dp_n;
+    if ((size_t)dp->id < sizeof(dp->bit) * 8) {
+        dp->bit = 1ULL << dp->id;
+    }
+    params.dp_n++;
+
+    return dp;
+}
+
+extern const struct option options[];
 
 int parse_args(int argc, char **argv)
 {
-    int optc = sizeof(options)/sizeof(*options);
-    for (int i = 0, e = optc; i < e; i++)
+    int option_count = 0;
+    while (options[option_count].name || options[option_count].val) {
+        option_count++;
+    }
+
+    int optc = option_count;
+    for (int i = 0; i < option_count; i++) {
         optc += options[i].has_arg;
+    }
 
     char opt[optc + 1];
     opt[optc] = 0;
 
-    for (int i = 0, o = 0; o < optc; i++, o++) {
+    for (int i = 0, o = 0; i < option_count; i++, o++) {
         opt[o] = options[i].val;
         for (int c = options[i].has_arg; c; c--) {
             o++;
@@ -34,28 +105,33 @@ int parse_args(int argc, char **argv)
         }
     }
 
-    params.laddr.sin6_port = htons(1080);
+    params.laddr.in.sin_port = htons(1080);
+    if (!ipv6_support()) {
+        params.baddr.sa.sa_family = AF_INET;
+    }
 
     int rez;
     int invalid = 0;
+    int curr_optind = 1;
+    bool all_limited = 1;
 
     long val;
     char *end = 0;
 
-    struct desync_params *dp = add((void *)&params.dp,
-                                   &params.dp_count, sizeof(struct desync_params));
+    struct desync_params *dp = add_desync_group(0);
     if (!dp) {
         reset_params();
         return -1;
     }
 
+#if defined(__GLIBC__)
+    optind = 0;
+#else
     optind = optreset = 1;
+#endif
 
-    while (!invalid && (rez = getopt_long(
-            argc, argv, opt, options, 0)) != -1) {
-
+    while (!invalid && (rez = getopt_long(argc, argv, opt, options, 0)) != -1) {
         switch (rez) {
-
             case 'N':
                 params.resolve = 0;
                 break;
@@ -65,67 +141,108 @@ int parse_args(int argc, char **argv)
             case 'U':
                 params.udp = 0;
                 break;
-
-//            case 'h':
-//                printf(help_text);
-//                reset_params();
-//                return 0;
-//            case 'v':
-//                printf("%s\n", VERSION);
-//                reset_params();
-//                return 0;
+            case 'G':
+                params.http_connect = 1;
+                break;
+#ifdef __linux__
+            case 'E':
+                params.transparent = 1;
+                break;
+#endif
+            case 'D':
+            case 'w':
+                break;
+            case 'h':
+            case 'v':
+                reset_params();
+                return -1;
 
             case 'i':
-                if (get_addr(optarg,
-                             (struct sockaddr_ina *)&params.laddr) < 0)
+                if (get_addr(optarg, &params.laddr) < 0) {
                     invalid = 1;
+                }
                 break;
-
             case 'p':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || val > 0xffff || *end)
+                if (val <= 0 || val > 0xffff || *end) {
                     invalid = 1;
-                else
-                    params.laddr.sin6_port = htons(val);
+                } else {
+                    params.laddr.in.sin_port = htons(val);
+                }
                 break;
-
             case 'I':
-                if (get_addr(optarg,
-                             (struct sockaddr_ina *)&params.baddr) < 0)
+                if (get_addr(optarg, &params.baddr) < 0) {
                     invalid = 1;
+                }
                 break;
-
             case 'b':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || val > INT_MAX/4 || *end)
+                if (val <= 0 || val > INT_MAX / 4 || *end) {
                     invalid = 1;
-                else
+                } else {
                     params.bfsize = val;
+                }
                 break;
-
             case 'c':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || val >= (0xffff/2) || *end)
+                if (val <= 0 || val >= (0xffff / 2) || *end) {
                     invalid = 1;
-                else
+                } else {
                     params.max_open = val;
+                }
                 break;
-
-            case 'x': //
+            case 'x':
                 params.debug = strtol(optarg, 0, 0);
-                if (params.debug < 0)
+                if (params.debug < 0) {
                     invalid = 1;
+                }
                 break;
-
-            // desync options
+            case 'y':
+                params.cache_file = optarg;
+                break;
 
             case 'F':
                 params.tfo = 1;
                 break;
-
+            case 'L':
+                end = optarg;
+                while (end && !invalid) {
+                    switch (*end) {
+                        case '0':
+                            break;
+                        case '1':
+                        case 'p':
+                            params.auto_level |= AUTO_POST;
+                            break;
+                        case '2':
+                        case 's':
+                            params.auto_level |= AUTO_SORT;
+                            break;
+                        case 'r':
+                            params.auto_level = 0;
+                            break;
+                        case '3':
+                            params.auto_level |= (AUTO_POST | AUTO_SORT);
+                            break;
+                        default:
+                            invalid = 1;
+                            continue;
+                    }
+                    end = strchr(end, ',');
+                    if (end) {
+                        end++;
+                    }
+                }
+                break;
             case 'A':
-                dp = add((void *)&params.dp, &params.dp_count,
-                         sizeof(struct desync_params));
+                if (optind < curr_optind) {
+                    optind = curr_optind;
+                    continue;
+                }
+                if (!(dp->hosts || dp->proto || dp->pf[0] || dp->detect || dp->ipset)) {
+                    all_limited = 0;
+                }
+                dp = add_desync_group(dp);
                 if (!dp) {
                     reset_params();
                     return -1;
@@ -150,54 +267,87 @@ int parse_args(int argc, char **argv)
                             continue;
                     }
                     end = strchr(end, ',');
-                    if (end) end++;
+                    if (end) {
+                        end++;
+                    }
+                }
+                if (dp->detect) {
+                    params.auto_level |= AUTO_RECONN;
+                }
+                dp->_optind = optind;
+                break;
+            case 'B': {
+                if (optind < curr_optind) {
+                    continue;
+                }
+                if (*optarg == 'i') {
+                    dp->pf[0] = htons(1);
+                    continue;
+                }
+                val = strtol(optarg, &end, 0);
+                struct desync_params *itdp = params.dp;
+
+                while (itdp && itdp->id != val - 1) {
+                    itdp = itdp->next;
+                }
+                if (!itdp) {
+                    invalid = 1;
+                } else {
+                    curr_optind = optind;
+                    optind = itdp->_optind;
                 }
                 break;
-
+            }
             case 'u':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || *end)
+                if (val <= 0 || *end) {
                     invalid = 1;
-                else
+                } else {
                     params.cache_ttl = val;
+                }
                 break;
-
-            case 'T':;
+            case 'T':
 #ifdef __linux__
-                float f = strtof(optarg, &end);
-                val = (long)(f * 1000);
+                {
+                    float f = strtof(optarg, &end);
+                    val = (long)(f * 1000);
+                }
 #else
                 val = strtol(optarg, &end, 0);
 #endif
-                if (val <= 0 || val > UINT_MAX || *end)
+                if (val <= 0 || (unsigned long)val > UINT_MAX || *end) {
                     invalid = 1;
-                else
+                } else {
                     params.timeout = val;
+                }
                 break;
-
             case 'K':
                 end = optarg;
                 while (end && !invalid) {
                     switch (*end) {
                         case 't':
-                            dp->proto |= IS_HTTPS;
+                            dp->proto |= IS_TCP | IS_HTTPS;
                             break;
                         case 'h':
-                            dp->proto |= IS_HTTP;
+                            dp->proto |= IS_TCP | IS_HTTP;
                             break;
                         case 'u':
                             dp->proto |= IS_UDP;
+                            break;
+                        case 'i':
+                            dp->proto |= IS_IPV4;
                             break;
                         default:
                             invalid = 1;
                             continue;
                     }
                     end = strchr(end, ',');
-                    if (end) end++;
+                    if (end) {
+                        end++;
+                    }
                 }
                 break;
-
-            case 'H':;
+            case 'H':
                 if (dp->file_ptr) {
                     continue;
                 }
@@ -209,20 +359,38 @@ int parse_args(int argc, char **argv)
                 }
                 dp->hosts = parse_hosts(dp->file_ptr, dp->file_size);
                 if (!dp->hosts) {
-                    perror("parse_hosts");
+                    uniperror("parse_hosts");
                     reset_params();
                     return -1;
                 }
                 break;
-
+            case 'j': {
+                if (dp->ipset) {
+                    continue;
+                }
+                ssize_t size;
+                char *data = ftob(optarg, &size);
+                if (!data) {
+                    uniperror("read/parse");
+                    invalid = 1;
+                    continue;
+                }
+                dp->ipset = parse_ipset(data, size);
+                if (!dp->ipset) {
+                    uniperror("parse_ipset");
+                    invalid = 1;
+                }
+                free(data);
+                break;
+            }
             case 's':
             case 'd':
             case 'o':
             case 'q':
-            case 'f':
-                ;
+            case 'f': {
                 struct part *part = add((void *)&dp->parts,
-                                        &dp->parts_n, sizeof(struct part));
+                                        &dp->parts_n,
+                                        sizeof(struct part));
                 if (!part) {
                     reset_params();
                     return -1;
@@ -232,63 +400,82 @@ int parse_args(int argc, char **argv)
                     break;
                 }
                 switch (rez) {
-                    case 's': part->m = DESYNC_SPLIT;
+                    case 's':
+                        part->m = DESYNC_SPLIT;
                         break;
-                    case 'd': part->m = DESYNC_DISORDER;
+                    case 'd':
+                        part->m = DESYNC_DISORDER;
                         break;
-                    case 'o': part->m = DESYNC_OOB;
+                    case 'o':
+                        part->m = DESYNC_OOB;
                         break;
-                    case 'q': part->m = DESYNC_DISOOB;
+                    case 'q':
+                        part->m = DESYNC_DISOOB;
                         break;
-                    case 'f': part->m = DESYNC_FAKE;
+                    case 'f':
+                        part->m = DESYNC_FAKE;
+                        break;
                 }
                 break;
-
+            }
             case 't':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || val > 255 || *end)
+                if (val <= 0 || val > 255 || *end) {
                     invalid = 1;
-                else
+                } else {
                     dp->ttl = val;
-                break;
-
-            case 'k':
-                if (dp->ip_options) {
-                    continue;
-                }
-                if (optarg)
-                    dp->ip_options = ftob(optarg, &dp->ip_options_len);
-                else {
-                    dp->ip_options = ip_option;
-                    dp->ip_options_len = sizeof(ip_option);
-                }
-                if (!dp->ip_options) {
-                    uniperror("read/parse");
-                    invalid = 1;
                 }
                 break;
-
             case 'S':
                 dp->md5sig = 1;
                 break;
-
             case 'O':
-                val = strtol(optarg, &end, 0);
-                if (val <= 0 || *end)
+                if (parse_offset(&dp->fake_offset, optarg)) {
                     invalid = 1;
-                else
-                    dp->fake_offset = val;
-                break;
-
-            case 'n':
-                if (change_tls_sni(optarg, fake_tls.data, fake_tls.size)) {
-                    perror("change_tls_sni");
-                    reset_params();
-                    return -1;
+                } else {
+                    dp->fake_offset.m = 1;
                 }
-                LOG(LOG_S, "sni: %s", optarg);
                 break;
-
+            case 'Q':
+                end = optarg;
+                while (end && !invalid) {
+                    switch (*end) {
+                        case 'r':
+                            dp->fake_mod |= FM_RAND;
+                            break;
+                        case 'o':
+                            dp->fake_mod |= FM_ORIG;
+                            break;
+                        case 'm':
+                            if ((end = strchr(end, '='))) {
+                                val = strtol(end + 1, &end, 0);
+                                if (!(val > INT_MAX || (*end && *end != ','))) {
+                                    dp->fake_tls_size = val;
+                                    break;
+                                }
+                            }
+                            __attribute__((fallthrough));
+                        default:
+                            invalid = 1;
+                            continue;
+                    }
+                    end = strchr(end, ',');
+                    if (end) {
+                        end++;
+                    }
+                }
+                break;
+            case 'n': {
+                const char **p = add((void *)&dp->fake_sni_list,
+                                     &dp->fake_sni_count,
+                                     sizeof(optarg));
+                if (!p) {
+                    invalid = 1;
+                    continue;
+                }
+                *p = optarg;
+                break;
+            }
             case 'l':
                 if (dp->fake_data.data) {
                     continue;
@@ -299,15 +486,14 @@ int parse_args(int argc, char **argv)
                     invalid = 1;
                 }
                 break;
-
             case 'e':
                 val = parse_cform(dp->oob_char, 1, optarg, strlen(optarg));
                 if (val != 1) {
                     invalid = 1;
+                } else {
+                    dp->oob_char[1] = 1;
                 }
-                else dp->oob_char[1] = 1;
                 break;
-
             case 'M':
                 end = optarg;
                 while (end && !invalid) {
@@ -326,73 +512,103 @@ int parse_args(int argc, char **argv)
                             continue;
                     }
                     end = strchr(end, ',');
-                    if (end) end++;
+                    if (end) {
+                        end++;
+                    }
                 }
                 break;
-
-            case 'r':
-                part = add((void *)&dp->tlsrec,
-                           &dp->tlsrec_n, sizeof(struct part));
+            case 'r': {
+                struct part *part = add((void *)&dp->tlsrec,
+                                        &dp->tlsrec_n,
+                                        sizeof(struct part));
                 if (!part) {
                     reset_params();
                     return -1;
                 }
-                if (parse_offset(part, optarg)
-                    || part->pos > 0xffff) {
+                if (parse_offset(part, optarg) || part->pos > 0xffff) {
                     invalid = 1;
-                    break;
                 }
                 break;
-
+            }
+            case 'm':
+                val = strtol(optarg, &end, 0);
+                if (val <= 0 || val > 255 || *end) {
+                    invalid = 1;
+                } else {
+                    dp->tlsminor = val;
+                    dp->tlsminor_set = 1;
+                }
+                break;
             case 'a':
                 val = strtol(optarg, &end, 0);
-                if (val < 0 || val > INT_MAX || *end)
+                if (val < 0 || val > INT_MAX || *end) {
                     invalid = 1;
-                else
+                } else {
                     dp->udp_fake_count = val;
+                }
                 break;
-
             case 'V':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || val > USHRT_MAX)
+                if (val <= 0 || val > USHRT_MAX) {
                     invalid = 1;
-                else {
+                } else {
                     dp->pf[0] = htons(val);
                     if (*end == '-') {
                         val = strtol(end + 1, &end, 0);
-                        if (val <= 0 || val > USHRT_MAX)
+                        if (val <= 0 || val > USHRT_MAX) {
                             invalid = 1;
+                        }
                     }
-                    if (*end)
+                    if (*end) {
                         invalid = 1;
-                    else
+                    } else {
                         dp->pf[1] = htons(val);
+                    }
                 }
                 break;
-
+            case 'R':
+                val = strtol(optarg, &end, 0);
+                if (val <= 0 || val > INT_MAX) {
+                    invalid = 1;
+                } else {
+                    dp->rounds[0] = val;
+                    if (*end == '-') {
+                        val = strtol(end + 1, &end, 0);
+                        if (val <= 0 || val > INT_MAX) {
+                            invalid = 1;
+                        }
+                    }
+                    if (*end) {
+                        invalid = 1;
+                    } else {
+                        dp->rounds[1] = val;
+                    }
+                }
+                break;
             case 'g':
                 val = strtol(optarg, &end, 0);
-                if (val <= 0 || val > 255 || *end)
+                if (val <= 0 || val > 255 || *end) {
                     invalid = 1;
-                else {
+                } else {
                     params.def_ttl = val;
                     params.custom_ttl = 1;
                 }
                 break;
-
             case 'Y':
                 dp->drop_sack = 1;
                 break;
-
-            case 'w': //
-                params.sfdelay = strtol(optarg, &end, 0);
-                if (params.sfdelay < 0 || optarg == end
-                    || params.sfdelay >= 1000 || *end)
-                    invalid = 1;
+            case 'Z':
+                params.wait_send = 1;
                 break;
-
             case 'W':
-                params.wait_send = 0;
+                params.await_int = atoi(optarg);
+                break;
+            case 'C':
+                if (get_addr(optarg, &dp->custom_dst_addr) < 0) {
+                    invalid = 1;
+                } else {
+                    dp->custom_dst = 1;
+                }
                 break;
 #ifdef __linux__
             case 'P':
@@ -401,32 +617,33 @@ int parse_args(int argc, char **argv)
 #endif
             case 0:
                 break;
-
             case '?':
                 reset_params();
                 return -1;
-
             default:
                 LOG(LOG_S, "Unknown option: -%c", rez);
                 reset_params();
                 return -1;
         }
     }
+
     if (invalid) {
         LOG(LOG_S, "invalid value: -%c %s", rez, optarg);
         reset_params();
         return -1;
     }
-    if (dp->hosts || dp->proto || dp->pf[0]) {
-        dp = add((void *)&params.dp,
-                 &params.dp_count, sizeof(struct desync_params));
-        if (!dp) {
+
+    if (all_limited) {
+        if (!add_desync_group(dp)) {
             reset_params();
             return -1;
         }
     }
 
-    if (params.baddr.sin6_family != AF_INET6) {
+    if ((size_t)params.dp_n > sizeof(dp->bit) * 8) {
+        LOG(LOG_E, "too many groups!\n");
+    }
+    if (params.baddr.sa.sa_family != AF_INET6) {
         params.ipv6 = 0;
     }
     if (!params.def_ttl) {
@@ -435,12 +652,13 @@ int parse_args(int argc, char **argv)
             return -1;
         }
     }
-    params.mempool = mem_pool(0);
+    params.mempool = mem_pool(MF_EXTRA, CMP_BYTES);
     if (!params.mempool) {
         uniperror("mem_pool");
         reset_params();
         return -1;
     }
+    srand((unsigned int)time(0));
 
     return 0;
 }

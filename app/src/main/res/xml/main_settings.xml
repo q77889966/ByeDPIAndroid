@@ -42,18 +42,19 @@
         <SwitchPreference
             android:key="byedpi_enable_cmd_settings"
             android:title="@string/use_command_line_settings"
+            android:summary="@string/use_command_line_settings_summary"
             android:defaultValue="false" />
 
         <Preference
             android:key="byedpi_ui_settings"
             android:title="@string/ui_editor"
-            app:useSimpleSummaryProvider="true"
+            android:summary="@string/ui_editor_summary"
             app:fragment="io.github.dovecoteescapee.byedpi.fragments.ByeDpiUISettingsFragment" />
 
         <Preference
             android:key="byedpi_cmd_settings"
             android:title="@string/command_line_editor"
-            app:useSimpleSummaryProvider="true"
+            android:summary="@string/command_line_editor_summary"
             app:fragment="io.github.dovecoteescapee.byedpi.fragments.ByeDpiCommandLineSettingsFragment" />
 
     </androidx.preference.PreferenceCategory>
@@ -66,6 +67,11 @@
             android:title="@string/version"
             app:useSimpleSummaryProvider="true"
             tools:summary="1.0.0" />
+
+        <Preference
+            android:key="byedpi_core_version"
+            android:title="@string/byedpi_core_version"
+            tools:summary="v0.17.3" />
 
         <Preference
             android:key="source_code"

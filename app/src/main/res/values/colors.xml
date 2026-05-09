@@ -2,4 +2,13 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="app_background">#F6F8FB</color>
+    <color name="status_card_background">#FFFFFFFF</color>
+    <color name="status_accent">#265DAB</color>
+    <color name="status_on_accent">#FFFFFFFF</color>
+    <color name="status_accent_dark">#1D4C8F</color>
+    <color name="status_secondary">#007C70</color>
+    <color name="status_border">#D8DEE9</color>
+    <color name="status_muted">#5D6675</color>
+    <color name="proxy_endpoint_background">#F1F4F8</color>
 </resources>
